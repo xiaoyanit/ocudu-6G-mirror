@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include "lib/cu_cp/ue_manager/ue_manager_impl.h"
 #include "lib/xnap/xnap_impl.h"
 #include "ocudu/ocudulog/ocudulog.h"
 #include "ocudu/support/executors/manual_task_worker.h"
@@ -57,6 +58,12 @@ class dummy_xnap_cu_cp_notifier : public xnap_cu_cp_notifier
 public:
   dummy_xnap_cu_cp_notifier() = default;
 
+  byte_buffer on_handover_preparation_message_required(ue_index_t ue_index) override
+  {
+    logger.info("Handover preparation message requested for UE index {}", ue_index);
+    return byte_buffer{};
+  }
+
   async_task<bool> on_new_rrc_handover_command(ue_index_t ue_index, byte_buffer command) override
   {
     logger.info("Received a new RRC Handover Command for UE index {}", ue_index);
@@ -77,7 +84,7 @@ private:
 class xnap_test : public ::testing::Test
 {
 protected:
-  void SetUp() override;
+  xnap_test();
 
   void TearDown() override;
 
@@ -86,24 +93,37 @@ protected:
     xnap->set_tx_association_notifier(std::make_unique<dummy_xnap_message_notifier>(last_tx_msg));
   }
 
+  /// \brief Helper method to successfully run XN setup in XNAP.
+  bool run_xn_setup(const xnap_configuration& peer_cfg);
+
+  /// \brief Helper method to successfully create UE instance in ue manager.
+  ue_index_t create_ue(rnti_t rnti = rnti_t::MIN_CRNTI);
+
   /// \brief Manually tick timers.
   template <typename T>
-  void tick(async_task<T>& task, std::chrono::milliseconds duration)
+  bool tick(async_task<T>& task, std::chrono::milliseconds duration)
   {
     for (unsigned msec_elapsed = 0; msec_elapsed < duration.count(); ++msec_elapsed) {
-      ASSERT_FALSE(task.ready());
+      if (task.ready()) {
+        return false;
+      };
       timers.tick();
       ctrl_worker.run_pending_tasks();
     }
+    return true;
   }
 
-  ocudulog::basic_logger&    logger = ocudulog::fetch_basic_logger("TEST", false);
-  timer_manager              timers;
-  manual_task_worker         ctrl_worker{128};
+  ocudulog::basic_logger& logger = ocudulog::fetch_basic_logger("TEST", false);
+  timer_manager           timers;
+  manual_task_worker      ctrl_worker{128};
+  cu_cp_configuration     cu_cp_cfg;
+
+  ue_manager                 ue_mng{cu_cp_cfg};
   dummy_xnc_gateway          xnc_gw;
   dummy_xnap_cu_cp_notifier  cu_cp_notifier;
   std::unique_ptr<xnap_impl> xnap = nullptr;
 
+  /// Local configuration.
   gnb_id_t               local_gnb_id             = {0, 22};
   plmn_identity          local_plmn               = plmn_identity::test_value();
   tac_t                  local_tac                = {8};
@@ -113,6 +133,19 @@ protected:
       local_gnb_id,
       std::vector<supported_tracking_area>{{local_tac, std::vector<plmn_item>{{local_plmn, local_slice_support_list}}}},
       std::vector<guami_t>{{.plmn = local_plmn, .amf_set_id = 0, .amf_pointer = 0, .amf_region_id = 1}}};
+
+  /// Peer configuration.
+  gnb_id_t               peer_gnb_id             = {1, 22};
+  plmn_identity          peer_plmn               = plmn_identity::test_value();
+  tac_t                  peer_tac                = {7};
+  s_nssai_t              peer_slice              = {};
+  std::vector<s_nssai_t> peer_slice_support_list = {peer_slice};
+
+  xnap_configuration xnap_peer_cfg = {
+      peer_gnb_id,
+      std::vector<supported_tracking_area>{{peer_tac, std::vector<plmn_item>{{peer_plmn, peer_slice_support_list}}}},
+      std::vector<guami_t>{{peer_plmn, 1}},
+  };
 
   xnap_message get_last_message() { return last_tx_msg; }
 
