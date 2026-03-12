@@ -4,7 +4,10 @@
 
 #include "ngap_test_helpers.h"
 #include "tests/test_doubles/utils/test_rng.h"
+#include "ocudu/adt/byte_buffer.h"
+#include "ocudu/asn1/asn1_utils.h"
 #include "ocudu/asn1/ngap/ngap_pdu_contents.h"
+#include "ocudu/ngap/ngap_message.h"
 #include "ocudu/support/async/async_test_utils.h"
 #include <gtest/gtest.h>
 
@@ -559,4 +562,22 @@ TEST_F(ngap_ue_context_management_procedure_test,
   // Procedure should have succeeded.
   ASSERT_TRUE(t.get());
   ASSERT_TRUE(was_rrc_inactive_transition_report_sent());
+}
+
+/// no specific response is required for a malformed input.
+TEST_F(ngap_ue_context_management_procedure_test, when_context_release_request_without_prior_ue_ctxt_arrives_then_no_crash_occurs)
+{
+  //   id:000000,sig:06,src:000003,time:1226,execs:2076,op:havoc,rep:4
+  const uint8_t raw[] = {0x00, 0x29, 0x08, 0x00, 0x0c, 0x73, 0x6e, 0x00, 0x0c,
+                         0x73, 0x6e, 0x67, 0x1e, 0x00, 0x67, 0x1e, 0x00, 0x73,
+                         0x6e, 0x67, 0x6e, 0x62, 0x2a, 0x31, 0x00};
+
+  byte_buffer buf{byte_buffer::fallback_allocation_tag{}, span<const uint8_t>(raw, sizeof(raw))};
+  asn1::cbit_ref bref{buf};
+  ngap_message   msg{};
+  (void)msg.pdu.unpack(bref);
+
+  // Must not crash, assert, or trigger ASAN/UBSan errors.
+  ngap->handle_message(msg);
+  ctrl_worker.run_pending_tasks();
 }
