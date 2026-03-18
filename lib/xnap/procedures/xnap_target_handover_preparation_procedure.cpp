@@ -15,12 +15,14 @@ using namespace asn1::xnap;
 
 xnap_target_handover_preparation_procedure::xnap_target_handover_preparation_procedure(
     const xnap_handover_request& request_,
+    xnc_peer_index_t             xnc_index_,
     const peer_xnap_ue_id_t      target_xnap_ue_id_,
     xnap_ue_context_list&        ue_ctxt_list_,
     xnap_cu_cp_notifier&         cu_cp_notifier_,
     xnap_message_notifier&       tx_notifier_,
     ocudulog::basic_logger&      logger_) :
   request(request_),
+  xnc_index(xnc_index_),
   target_xnap_ue_id(target_xnap_ue_id_),
   ue_ctxt_list(ue_ctxt_list_),
   cu_cp_notifier(cu_cp_notifier_),
@@ -41,32 +43,40 @@ void xnap_target_handover_preparation_procedure::operator()(coro_context<async_t
   if (std::holds_alternative<cu_cp_handover_request_failure>(response)) {
     const auto& ho_fail = std::get<cu_cp_handover_request_failure>(response);
     send_handover_preparation_failure(ho_fail);
-    logger.debug("ue={}: \"{}\" failed", ho_fail.ue_index, name());
+    logger.debug("ue={}: \"{}\" failed. Cause: Handover request failure", ho_fail.ue_index, name());
     CORO_EARLY_RETURN();
   }
 
   const auto& ho_ack = std::get<cu_cp_handover_request_ack>(response);
 
   // Create XNAP UE.
-  if (create_xnap_ue(ho_ack.ue_index)) {
-    // Update UE with PEER XNAP UE ID.
-    xnap_ue_context& ue_ctxt = ue_ctxt_list[ho_ack.ue_index];
-    ue_ctxt_list.update_peer_xnap_ue_id(ue_ctxt.ue_ids.local_xnap_ue_id, target_xnap_ue_id);
-
-    if (send_handover_request_ack(ue_ctxt.ue_ids.ue_index, ue_ctxt.ue_ids.local_xnap_ue_id, ho_ack)) {
-      logger.debug("ue={}: \"{}\" finished successfully", ho_ack.ue_index, name());
-    } else {
-      logger.debug("ue={}: \"{}\" failed", ho_ack.ue_index, name());
-    }
-  } else {
+  if (!create_xnap_ue(ho_ack.ue_index)) {
     send_handover_preparation_failure(
         cu_cp_handover_request_failure{.ue_index = request.ue_index, .cause = xnap_cause_misc_t::unspecified});
-    logger.debug("ue={}: \"{}\" failed", request.ue_index, name());
+    logger.debug("ue={}: \"{}\" failed. Cause: Failed to create XNAP UE", request.ue_index, name());
     CORO_EARLY_RETURN();
   }
 
+  // Update UE with PEER XNAP UE ID.
+  xnap_ue_context& ue_ctxt = ue_ctxt_list[ho_ack.ue_index];
+  ue_ctxt_list.update_peer_xnap_ue_id(ue_ctxt.ue_ids.local_xnap_ue_id, target_xnap_ue_id);
+
+  if (!send_handover_request_ack(ue_ctxt.ue_ids.ue_index, ue_ctxt.ue_ids.local_xnap_ue_id, ho_ack)) {
+    logger.debug("ue={}: \"{}\" failed. Cause: Failed to send Handover Request Ack", ho_ack.ue_index, name());
+    CORO_EARLY_RETURN();
+  }
+
+  if (!prepare_execution_context(ho_ack)) {
+    send_handover_preparation_failure(
+        cu_cp_handover_request_failure{.ue_index = request.ue_index, .cause = xnap_cause_misc_t::unspecified});
+    logger.debug("ue={}: \"{}\" failed. Cause: Failed to prepare execution context", request.ue_index, name());
+    CORO_EARLY_RETURN();
+  }
+
+  logger.debug("ue={}: \"{}\" finished successfully", ho_ack.ue_index, name());
+
   // Notify CU-CP to await the RRC Reconfiguration Complete and SN Status Transfer.
-  cu_cp_notifier.on_xn_handover_execution(request.ue_index);
+  cu_cp_notifier.on_xn_handover_execution(request.ue_index, execution_context);
 
   CORO_RETURN();
 }
@@ -132,4 +142,20 @@ void xnap_target_handover_preparation_procedure::send_handover_preparation_failu
     logger.warning("XN-C association is not set. Cannot send HandoverFailure");
     return;
   }
+}
+
+bool xnap_target_handover_preparation_procedure::prepare_execution_context(const cu_cp_handover_request_ack& ho_ack)
+{
+  execution_context.xnc_index = xnc_index;
+  execution_context.ue_index  = ho_ack.ue_index;
+  execution_context.amf_ue_id = request.ue_context_info_ho_request.amf_ue_id;
+  for (const auto& variant_pdu_session_item : ho_ack.pdu_session_res_admitted_list) {
+    if (!std::holds_alternative<cu_cp_xn_pdu_session_res_admitted_item>(variant_pdu_session_item)) {
+      return false;
+    }
+    execution_context.pdu_session_res_admitted_list.push_back(
+        std::get<cu_cp_xn_pdu_session_res_admitted_item>(variant_pdu_session_item));
+  }
+  execution_context.pdu_session_failed_to_setup_list = ho_ack.pdu_session_failed_to_setup_list;
+  return true;
 }

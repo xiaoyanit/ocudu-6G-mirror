@@ -69,7 +69,11 @@ public:
 
   /// \brief Handle the handover execution phase of the inter-CU handover at target gNB.
   /// \param[in] ue_index The index of the UE that is performing the handover.
-  virtual void handle_inter_cu_target_handover_execution(ue_index_t ue_index) = 0;
+  /// \param[in] xnap_ho_target_execution_ctxt If the handover is a XN-C handover, the information required for the
+  /// target handover execution is included.
+  virtual void handle_inter_cu_target_handover_execution(
+      ue_index_t                                                   ue_index,
+      const std::optional<xnap_handover_target_execution_context>& xnap_ho_target_execution_ctxt = std::nullopt) = 0;
 };
 
 /// Interface for the NGAP notifier to communicate with the CU-CP.
@@ -447,11 +451,6 @@ class cu_cp_xnap_handler : public cu_cp_inter_cu_handover_handler, public cu_cp_
 {
 public:
   virtual ~cu_cp_xnap_handler() = default;
-
-  /// \brief Get packed handover preparation message for inter-gNB handover.
-  /// \param[in] ue_index The index of the UE.
-  /// \returns The packed handover preparation message.
-  virtual byte_buffer handle_handover_preparation_message_required(ue_index_t ue_index) = 0;
 
   /// \brief Handle the received XNAP handover request of the handover preparation procedure.
   /// See TS 38.423 section 8.2.1.

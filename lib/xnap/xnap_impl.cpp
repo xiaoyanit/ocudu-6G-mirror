@@ -24,13 +24,15 @@ using namespace ocudu;
 using namespace asn1::xnap;
 using namespace ocucp;
 
-xnap_impl::xnap_impl(const xnap_configuration&              xnap_cfg_,
+xnap_impl::xnap_impl(xnc_peer_index_t                       xnc_index_,
+                     const xnap_configuration&              xnap_cfg_,
                      xnap_cu_cp_notifier&                   cu_cp_notifier_,
                      std::unique_ptr<xnap_message_notifier> init_tx_notifier_,
                      timer_manager&                         timers_,
                      task_executor&                         ctrl_exec_) :
   logger(ocudulog::fetch_basic_logger("XNAP")),
   ue_ctxt_list(timers_, ctrl_exec_, logger),
+  xnc_index(xnc_index_),
   xnap_cfg(xnap_cfg_),
   cu_cp_notifier(cu_cp_notifier_),
   timers(timers_),
@@ -179,7 +181,7 @@ void xnap_impl::handle_handover_request(const asn1::xnap::ho_request_s& msg)
     return;
   }
 
-  logger.info("HandoverRequest - extracted target cell. plmn={}, target cell_id={}",
+  logger.info("HandoverRequest - extracted target cell. plmn={}, target cell_id=0x{:x}",
               ho_request.nr_cgi.plmn_id,
               ho_request.nr_cgi.nci);
 
@@ -203,6 +205,7 @@ void xnap_impl::handle_handover_request(const asn1::xnap::ho_request_s& msg)
   if (!cu_cp_notifier.schedule_async_task(ho_request.ue_index,
                                           launch_async<xnap_target_handover_preparation_procedure>(
                                               ho_request,
+                                              xnc_index,
                                               uint_to_peer_xnap_ue_id(msg->source_ng_ra_nnode_ue_xn_ap_id),
                                               ue_ctxt_list,
                                               cu_cp_notifier,
@@ -271,7 +274,7 @@ xnap_impl::handle_handover_request_required(const xnap_handover_request& request
                                                                   ue_ctxt.logger);
 }
 
-async_task<expected<cu_cp_status_transfer>> xnap_impl::handle_sn_status_transfer_required(ue_index_t ue_index)
+async_task<expected<cu_cp_status_transfer>> xnap_impl::handle_sn_status_transfer_expected(ue_index_t ue_index)
 {
   if (!ue_ctxt_list.contains(ue_index)) {
     logger.warning("ue={}: Cannot await SNStatusTransfer. UE context does not exist", ue_index);

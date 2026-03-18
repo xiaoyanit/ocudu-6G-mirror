@@ -119,10 +119,11 @@ public:
   bool       handle_handover_request(ue_index_t                        ue_index,
                                      const plmn_identity&              selected_plmn,
                                      const security::security_context& sec_ctxt) override;
-  void       handle_inter_cu_target_handover_execution(ue_index_t ue_index) override;
+  void       handle_inter_cu_target_handover_execution(ue_index_t ue_index,
+                                                       const std::optional<xnap_handover_target_execution_context>&
+                                                           xnap_ho_target_execution_ctxt = std::nullopt) override;
 
   // cu_cp_xnap_handler.
-  byte_buffer handle_handover_preparation_message_required(ue_index_t ue_index) override;
   async_task<cu_cp_handover_resource_allocation_response>
        handle_xnap_handover_request(const xnap_handover_request& request) override;
   void handle_handover_cancel_received(ue_index_t ue_index) override;

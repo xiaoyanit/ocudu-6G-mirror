@@ -21,12 +21,6 @@ public:
     return cu_cp_handler->handle_new_rrc_handover_command(ue_index, std::move(command));
   }
 
-  byte_buffer on_handover_preparation_message_required(ue_index_t ue_index) override
-  {
-    ocudu_assert(cu_cp_handler != nullptr, "CU-CP XNAP handler must not be nullptr");
-    return cu_cp_handler->handle_handover_preparation_message_required(ue_index);
-  }
-
   ue_index_t request_new_ue_index_allocation(const nr_cell_global_id_t& cgi, const plmn_identity& plmn) override
   {
     ocudu_assert(cu_cp_handler != nullptr, "CU-CP XNAP handler must not be nullptr");
@@ -54,10 +48,11 @@ public:
     return cu_cp_handler->handle_xnap_handover_request(request);
   }
 
-  void on_xn_handover_execution(ue_index_t ue_index) override
+  void on_xn_handover_execution(ue_index_t                                    ue_index,
+                                const xnap_handover_target_execution_context& xnap_ho_target_execution_ctxt) override
   {
     ocudu_assert(cu_cp_handler != nullptr, "CU-CP XNAP handler must not be nullptr");
-    cu_cp_handler->handle_inter_cu_target_handover_execution(ue_index);
+    cu_cp_handler->handle_inter_cu_target_handover_execution(ue_index, xnap_ho_target_execution_ctxt);
   }
 
   void on_handover_cancel_received(ue_index_t ue_index) override

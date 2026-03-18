@@ -49,7 +49,7 @@ public:
   handle_handover_request_required(const xnap_handover_request& request) = 0;
 
   /// \brief Prepares the reception of a SN status transfer message.
-  virtual async_task<expected<cu_cp_status_transfer>> handle_sn_status_transfer_required(ue_index_t ue_index) = 0;
+  virtual async_task<expected<cu_cp_status_transfer>> handle_sn_status_transfer_expected(ue_index_t ue_index) = 0;
 };
 
 /// This interface for the CU-CP to stop an XNAP instance.
@@ -65,9 +65,6 @@ class xnap_cu_cp_notifier
 {
 public:
   virtual ~xnap_cu_cp_notifier() = default;
-
-  /// \brief Get packed handover preparation message for inter-gNB handover.
-  virtual byte_buffer on_handover_preparation_message_required(ue_index_t ue_index) = 0;
 
   /// \brief Notify about the reception of a new RRC Handover Command (TS 38.331 section 11.2.2).
   /// \param[in] ue_index The index of the UE.
@@ -99,7 +96,10 @@ public:
 
   /// \brief Notify the CU-CP to await the RRC Reconfiguration Complete and the DL Status Transfer.
   /// \param[in] ue_index The index of the UE.
-  virtual void on_xn_handover_execution(ue_index_t ue_index) = 0;
+  /// \param[in] xnap_ho_target_execution_ctxt The information required for the XNAP target handover execution.
+  virtual void
+  on_xn_handover_execution(ue_index_t                                    ue_index,
+                           const xnap_handover_target_execution_context& xnap_ho_target_execution_ctxt) = 0;
 
   /// \brief Notify the CU-CP about the reception of a Handover Cancel message.
   /// \param[in] ue_index The index of the UE.
