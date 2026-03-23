@@ -101,39 +101,49 @@ private:
   std::shared_ptr<shared_xnc_connection_context> ctxt;
 };
 
-xnc_connection_manager::xnc_connection_manager(xnap_repository&        xnaps_,
-                                               xnc_connection_gateway& xnc_gw_,
-                                               task_executor&          cu_cp_exec_,
-                                               common_task_scheduler&  common_task_sched_) :
+xnc_connection_manager::xnc_connection_manager(xnap_repository&                                     xnaps_,
+                                               xnc_connection_gateway&                              xnc_gw_,
+                                               const std::vector<cu_cp_configuration::xnap_config>& peers_,
+                                               task_executor&                                       cu_cp_exec_,
+                                               common_task_scheduler& common_task_sched_) :
   xnaps(xnaps_),
   xnc_gw(xnc_gw_),
   cu_cp_exec(cu_cp_exec_),
   common_task_sched(common_task_sched_),
   logger(ocudulog::fetch_basic_logger("CU-CP"))
 {
+  for (uint32_t i = 0; i < peers_.size(); ++i) {
+    peer_addrs.emplace(uint_to_xnc_peer_index(i), peers_[i].peer_addr);
+  }
 }
 
-void xnc_connection_manager::start()
+void xnc_connection_manager::start(const xnap_configuration& xnap_cfg_)
 {
-  auto xnaps_map = xnaps.get_xnaps();
-  for (auto& xnap : xnaps_map) {
-    std::optional<transport_layer_address> peer_addr = xnaps.get_peer_addr(xnap.first);
-    if (!peer_addr.has_value()) {
-      logger.warning("No peer address for XN-C peer {}", xnap.first);
-      continue;
-    }
+  xnap_cfg = xnap_cfg_;
 
+  for (const auto& peer : peer_addrs) {
     common_task_sched.schedule_async_task(
-        launch_async([this, xnap_if = xnap.second, peer_addr = peer_addr.value(), connect_result = false](
-                         coro_context<async_task<void>>& ctx) mutable {
+        launch_async([this,
+                      idx            = peer.first,
+                      addr           = peer.second,
+                      connect_result = false,
+                      xnap_if = static_cast<xnap_interface*>(nullptr)](coro_context<async_task<void>>& ctx) mutable {
           CORO_BEGIN(ctx);
-          // Establish the SCTP association first.
-          CORO_AWAIT_VALUE(connect_result, xnc_gw.connect_to_peer(peer_addr));
+
+          // Establish the SCTP association first. The XNAP instance is created on-demand
+          // in handle_new_xnc_cu_cp_connection when the association comes up.
+          CORO_AWAIT_VALUE(connect_result, xnc_gw.connect_to_peer(addr));
           if (!connect_result) {
-            logger.warning("Failed to connect to XN-C peer at {}", peer_addr);
+            logger.warning("Failed to connect to XN-C peer at {}", addr);
             CORO_EARLY_RETURN();
           }
+
           // Trigger XN Setup on the established association.
+          xnap_if = xnaps.find_xnap(idx);
+          if (xnap_if == nullptr) {
+            logger.warning("XN-C peer {} XNAP not ready after SCTP connect", idx);
+            CORO_EARLY_RETURN();
+          }
           CORO_AWAIT(xnap_if->handle_xn_setup_request_required());
 
           CORO_RETURN();
@@ -192,16 +202,36 @@ xnc_connection_manager::handle_new_xnc_cu_cp_connection(std::unique_ptr<xnap_mes
   auto shared_ctxt     = std::make_shared<shared_xnc_connection_context>(*this);
   auto rx_pdu_notifier = std::make_unique<xnc_gw_to_cu_cp_pdu_adapter>(*this, shared_ctxt);
 
-  // Find XNAP neighbour. This needs to be done over the CU-CP execution context, so
-  // we dispatch the task to find the correct XNAP and "attach" it to the notifier
+  // Create or find XNAP for this peer. This needs to be done over the CU-CP execution context, so
+  // we dispatch the task to create/find the correct XNAP and "attach" it to the notifier.
   while (not cu_cp_exec.execute(
       [this, shared_ctxt, sender_notifier = std::move(xnap_tx_pdu_notifier), addr = assoc_info.peer_addr]() mutable {
-        // Find XNAP based on address of peer.
-        xnc_peer_index_t xnc_index = xnaps.find_xnap(addr);
+        // Look up peer address in configured peers.
+        xnc_peer_index_t xnc_index = xnc_peer_index_t::invalid;
+        for (const auto& [idx, peer_addr] : peer_addrs) {
+          if (peer_addr == addr) {
+            xnc_index = idx;
+            break;
+          }
+        }
         if (xnc_index == xnc_peer_index_t::invalid) {
-          logger.warning("Rejecting new CU-CP connection. Cause: Failed to create a new XNAP for peer address {}",
-                         addr);
+          logger.warning("Rejecting new CU-CP connection. Cause: Unknown peer address {}", addr);
           return;
+        }
+
+        // Reject if there is already an active connection for this peer.
+        if (xnc_connections.count(xnc_index) > 0) {
+          logger.warning("Rejecting new CU-CP connection. Cause: XN-C peer {} is already connected", xnc_index);
+          return;
+        }
+
+        // Create XNAP instance on-demand if it doesn't exist yet.
+        if (xnaps.find_xnap(xnc_index) == nullptr) {
+          xnap_interface* xnap_entity = xnaps.add_xnap(xnc_index, addr, xnap_cfg);
+          if (xnap_entity == nullptr) {
+            logger.error("Failed to create XNAP for peer address {}", addr);
+            return;
+          }
         }
 
         xnaps.connect_association(xnc_index, std::move(sender_notifier));

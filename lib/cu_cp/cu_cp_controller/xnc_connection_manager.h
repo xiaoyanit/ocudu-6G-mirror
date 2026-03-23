@@ -6,25 +6,27 @@
 
 #include "../xnap_repository.h"
 #include "ocudu/cu_cp/common_task_scheduler.h"
+#include "ocudu/cu_cp/cu_cp_configuration.h"
 #include "ocudu/cu_cp/cu_cp_xnc_handler.h"
 #include "ocudu/xnap/gateways/xnc_connection_gateway.h"
+#include "ocudu/xnap/xnap_configuration.h"
 #include <condition_variable>
 #include <mutex>
 
 namespace ocudu::ocucp {
 
 class cu_cp_routine_manager;
-struct cu_cp_configuration;
 
 class xnc_connection_manager : public cu_cp_xnc_handler
 {
 public:
-  xnc_connection_manager(xnap_repository&        xnaps_,
-                         xnc_connection_gateway& xnc_gw_,
-                         task_executor&          cu_cp_exec_,
-                         common_task_scheduler&  common_task_sched_);
+  xnc_connection_manager(xnap_repository&                                    xnaps_,
+                         xnc_connection_gateway&                             xnc_gw_,
+                         const std::vector<cu_cp_configuration::xnap_config>& peers_,
+                         task_executor&                                      cu_cp_exec_,
+                         common_task_scheduler&                              common_task_sched_);
 
-  void start();
+  void start(const xnap_configuration& xnap_cfg);
 
   std::unique_ptr<xnap_message_notifier>
   handle_new_xnc_cu_cp_connection(std::unique_ptr<xnap_message_notifier> xnap_tx_pdu_notifier,
@@ -43,6 +45,11 @@ private:
   task_executor&          cu_cp_exec;
   common_task_scheduler&  common_task_sched;
   ocudulog::basic_logger& logger;
+
+  /// XNAP configuration used to create XNAP instances on-demand.
+  xnap_configuration xnap_cfg;
+  /// Configured peer addresses indexed by XN-C peer index.
+  std::map<xnc_peer_index_t, transport_layer_address> peer_addrs;
 
   std::map<xnc_peer_index_t, std::shared_ptr<shared_xnc_connection_context>> xnc_connections;
 
